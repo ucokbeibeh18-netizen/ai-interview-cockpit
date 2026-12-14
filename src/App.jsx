@@ -171,20 +171,20 @@ function App() {
                 <label className="field-label" htmlFor="base-url">BASE URL <span>ENDPOINT</span></label>
                 <div className="input-wrap">
                   <span className="input-prefix"><Terminal size={14} /></span>
-                  <input id="base-url" value={apiConfig.baseUrl} onChange={(event) => updateApiConfig('baseUrl', event.target.value)} placeholder="https://agentrouter.org/v1" spellCheck="false" />
+                  <input id="base-url" value={apiConfig.baseUrl} onChange={(event) => updateApiConfig('baseUrl', event.target.value)} placeholder="Paste your Base URL" spellCheck="false" />
                 </div>
 
                 <label className="field-label" htmlFor="api-key">API KEY <span>ENCRYPTED AT REST</span></label>
                 <div className="input-wrap">
                   <span className="input-prefix"><LockKeyhole size={14} /></span>
-                  <input id="api-key" type={showKey ? 'text' : 'password'} value={apiConfig.apiKey} onChange={(event) => updateApiConfig('apiKey', event.target.value)} placeholder="Paste your AgentRouter key" autoComplete="off" />
+                  <input id="api-key" type={showKey ? 'text' : 'password'} value={apiConfig.apiKey} onChange={(event) => updateApiConfig('apiKey', event.target.value)} placeholder="Paste your API key" autoComplete="off" />
                   <button type="button" className="input-action" onClick={() => setShowKey((value) => !value)} aria-label={showKey ? 'Hide API key' : 'Show API key'}>{showKey ? <EyeOff size={15} /> : <Eye size={15} />}</button>
                 </div>
 
                 <label className="field-label" htmlFor="model-name">MODEL ID <span>ACTIVE ENGINE</span></label>
                 <div className="input-wrap">
                   <span className="input-prefix"><Cpu size={14} /></span>
-                  <input id="model-name" value={apiConfig.model} onChange={(event) => updateApiConfig('model', event.target.value)} placeholder="deepseek-v4.1-flash" spellCheck="false" />
+                  <input id="model-name" value={apiConfig.model} onChange={(event) => updateApiConfig('model', event.target.value)} placeholder="Paste your Model ID" spellCheck="false" />
                   <span className="model-badge">LLM</span>
                 </div>
 
