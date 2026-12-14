@@ -6,7 +6,7 @@ import {
   Signal, Sparkles, Terminal, Upload, Wifi, WifiOff, X,
 } from 'lucide-react';
 import {
-  DEFAULT_API_CONFIG, getApiConfig, pingAgentRouter, saveApiConfig,
+  DEFAULT_API_CONFIG, getApiConfig, pingApiConnection, saveApiConfig,
 } from './services/aiService.js';
 import LiveHud from './components/LiveHud.jsx';
 import ArenaTrainer from './components/ArenaTrainer.jsx';
@@ -89,7 +89,7 @@ function App() {
   async function handlePing() {
     setConnection({ status: 'checking', message: '', latency: null });
     try {
-      const latency = await pingAgentRouter(apiConfig);
+      const latency = await pingApiConnection(apiConfig);
       setConnection({ status: 'online', message: 'NEURAL LINK ESTABLISHED', latency });
     } catch (error) {
       setConnection({ status: 'offline', message: error.message, latency: null });

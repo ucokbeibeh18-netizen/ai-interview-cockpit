@@ -310,9 +310,9 @@ h1 span { color: var(--amber); }
 .arena-stage-heading h2, .script-card-heading h2 { margin: 4px 0 0; color: #eef0f3; font-size: 11px; letter-spacing: .04em; }
 .setup-question-count, .script-level { margin-left: auto; color: #858b96; font: 7px var(--mono); letter-spacing: .06em; }
 .arena-setup-content { display: flex; flex-direction: column; gap: 16px; padding: 17px; }
-.arena-choice-group { min-width: 0; margin: 0; padding: 0; border: 0; }
-.arena-choice-group legend { float: left; width: 100%; margin-bottom: 8px; padding: 0; }
-.mode-options { clear: both; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.arena-choice-group { width: 100%; min-width: 0; margin: 0; padding: 0; border: 0; }
+.arena-choice-group legend { display: block; float: none; width: auto; max-width: 100%; margin: 0 0 8px; padding: 0; }
+.mode-options { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
 .mode-option { min-width: 0; min-height: 62px; display: flex; align-items: center; gap: 10px; padding: 10px; border: 1px solid rgba(255,255,255,.075); border-radius: 3px; color: #8d939e; background: rgba(9,10,15,.53); text-align: left; cursor: pointer; transition: border-color .18s, background .18s, color .18s; }
 .mode-option:hover { border-color: rgba(245,158,11,.3); color: #d7d9de; }
 .mode-option.selected { color: var(--amber); border-color: rgba(245,158,11,.4); background: rgba(245,158,11,.055); }

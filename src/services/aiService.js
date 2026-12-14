@@ -36,15 +36,12 @@ function getRequestUrl(config) {
 }
 
 async function createRequest(config, messages, stream, signal) {
-  if (!config.apiKey.trim()) throw new Error('API key is required to connect to AgentRouter.');
+  if (!config.apiKey.trim()) throw new Error('API key is required to send a request.');
   const response = await fetch(getRequestUrl(config), {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
       Authorization: `Bearer ${config.apiKey.trim()}`,
-      'HTTP-Referer': 'https://github.com/RooVetGit/Roo-Cline',
-      'X-Title': 'Roo Code',
-      'User-Agent': 'RooCode/3.0.0',
     },
     signal,
     body: JSON.stringify({
@@ -56,12 +53,12 @@ async function createRequest(config, messages, stream, signal) {
 
   if (!response.ok) {
     const detail = await response.text();
-    throw new Error(`AgentRouter returned ${response.status}${detail ? `: ${detail.slice(0, 240)}` : ''}`);
+    throw new Error(`API endpoint returned ${response.status}${detail ? `: ${detail.slice(0, 240)}` : ''}`);
   }
   return response;
 }
 
-export async function pingAgentRouter(config) {
+export async function pingApiConnection(config) {
   const startedAt = performance.now();
   await createRequest(config, [
     { role: 'user', content: 'Reply with OK.' },
