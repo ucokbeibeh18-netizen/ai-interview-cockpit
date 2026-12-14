@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
-  AlertTriangle, ArrowRight, Award, Check, Code2, Headphones, Lightbulb,
-  LoaderCircle, Mic, MicOff, Play, RotateCcw, ShieldCheck, Sparkles, Star,
-  Target, Users, Volume2, X,
+  AlertTriangle, ArrowRight, Award, BookOpen, Check, Code2, Eye, EyeOff,
+  Headphones, Lightbulb, LoaderCircle, Mic, MicOff, Play, RotateCcw,
+  ShieldCheck, Sparkles, Star, Target, Users, Volume2, X,
 } from 'lucide-react';
 import { streamChatCompletion } from '../services/aiService.js';
 
@@ -15,6 +15,16 @@ const PERSONAS = [
 const LANGUAGES = [
   { id: 'english', label: 'ENGLISH SPEAKING COACH', note: 'B1 / B2 · MIXED ID–EN OK' },
   { id: 'indonesia', label: 'INDONESIA PROFESSIONAL', note: 'NATURAL · PROFESIONAL' },
+];
+const TRAINING_MODES = [
+  { id: 'guided', label: 'GUIDED / REVEAL MODE', detail: 'Answer script and pronunciation audio stay visible.' },
+  { id: 'manual', label: 'MANUAL / BLIND MODE', detail: 'Answer naturally; reveal the script only if you get stuck.' },
+];
+const QUESTION_TOPICS = [
+  'motivation', 'career goals', 'key strengths', 'teamwork', 'conflict resolution',
+  'leadership', 'project ownership', 'technical trade-offs', 'problem solving',
+  'system design', 'debugging', 'learning from feedback', 'handling failure',
+  'stakeholder communication', 'prioritization',
 ];
 const EMPTY_MEMORY = {
   candidateName: '',
@@ -48,11 +58,18 @@ function parseStructuredResponse(text, label) {
 
 function validateQuestionResponse(data) {
   const question = typeof data.question === 'string' ? data.question.trim() : '';
-  const hints = Array.isArray(data.hints) ? data.hints.filter((hint) => typeof hint === 'string' && hint.trim()).slice(0, 2) : [];
-  if (!question || hints.length !== 2) {
-    throw new Error('The interviewer response is missing a question or its two hint keywords.');
+  const topic = typeof data.topic === 'string' ? data.topic.trim() : '';
+  const script = typeof data.script === 'string' ? data.script.trim() : '';
+  const hook = typeof data.hook === 'string' ? data.hook.trim() : '';
+  const meaning = typeof data.meaning === 'string' ? data.meaning.trim() : '';
+  if (
+    !question ||
+    !QUESTION_TOPICS.some((candidate) => candidate.toLowerCase() === topic.toLowerCase()) ||
+    !script || !hook || !meaning
+  ) {
+    throw new Error('The interviewer response is incomplete or used an unrecognized topic label. Try again.');
   }
-  return { question, hints };
+  return { question, topic, script, hook, meaning };
 }
 
 function validateEvaluation(data) {
@@ -118,17 +135,21 @@ function ScoreMeter({ label, score, tone }) {
 }
 
 export default function ArenaTrainer({ apiConfig, compact }) {
+  const [arenaStep, setArenaStep] = useState('setup');
+  const [trainingMode, setTrainingMode] = useState('guided');
   const [persona, setPersona] = useState('hr');
   const [trainingLanguage, setTrainingLanguage] = useState('english');
   const [sessionActive, setSessionActive] = useState(false);
   const [sessionComplete, setSessionComplete] = useState(false);
   const [questionNumber, setQuestionNumber] = useState(0);
   const [question, setQuestion] = useState('');
-  const [hints, setHints] = useState([]);
-  const [showHint, setShowHint] = useState(false);
+  const [questionTopic, setQuestionTopic] = useState('');
+  const [answerScript, setAnswerScript] = useState(null);
+  const [showScript, setShowScript] = useState(false);
   const [answer, setAnswer] = useState('');
   const [report, setReport] = useState(null);
   const [scores, setScores] = useState([]);
+  const [askedQuestions, setAskedQuestions] = useState([]);
   const [isLoadingQuestion, setIsLoadingQuestion] = useState(false);
   const [isEvaluating, setIsEvaluating] = useState(false);
   const [error, setError] = useState('');
@@ -141,7 +162,6 @@ export default function ArenaTrainer({ apiConfig, compact }) {
   const [speechRate, setSpeechRate] = useState(1);
   const recognitionRef = useRef(null);
   const controllerRef = useRef(null);
-  const questionHistoryRef = useRef([]);
   const micActiveRef = useRef(false);
   const micRestartTimerRef = useRef(0);
 
@@ -183,8 +203,9 @@ export default function ArenaTrainer({ apiConfig, compact }) {
     setIsLoadingQuestion(true);
     setError('');
     setQuestion('');
-    setHints([]);
-    setShowHint(false);
+    setQuestionTopic('');
+    setAnswerScript(null);
+    setShowScript(trainingMode === 'guided');
     setAnswer('');
     setReport(null);
     setMicError('');
@@ -198,14 +219,15 @@ export default function ArenaTrainer({ apiConfig, compact }) {
       : selectedPersona === 'behavioral'
         ? 'Ask a challenging situational behavioral question suitable for a STAR (Situation, Task, Action, Result) answer.'
         : 'Focus on motivation, personality, collaboration, and culture fit.';
-    const messages = [
+    const blockedTopics = [...previousQuestions];
+    const makeMessages = () => [
       {
         role: 'system',
-        content: `You are a realistic but supportive interviewer with the persona: ${personaLabel}. ${personaPrompt} ${languagePrompt}
-Generate exactly one relevant interview question. Avoid repeating these prior questions: ${previousQuestions.join(' | ') || 'None'}.
-Use the candidate CV and job description below to make it specific. Never invent candidate facts.
-Return only valid JSON with this shape: {"question":"one question","hints":["keyword one","keyword two"]}.
-The hints must be exactly two short keywords that can help a blank candidate start answering.`,
+        content: `You are a realistic but supportive interviewer and speaking coach with the persona: ${personaLabel}. ${personaPrompt} ${languagePrompt}
+Generate exactly one relevant interview question on a topic not already used. Choose the topic label exactly from this list: ${QUESTION_TOPICS.join(', ')}. Avoid these prior topics and questions: ${blockedTopics.map(({ topic, question: previousQuestion }) => `${topic}: ${previousQuestion}`).join(' | ') || 'None'}.
+Use the candidate CV and job description below to make the question and answer script specific. Never invent candidate facts. The answer script must be concise, natural, easy-to-speak B1/B2 English and based only on the supplied profile. The hook is a short opening sentence from the script. The meaning is a faithful Indonesian translation.
+Return only valid JSON with this shape: {"topic":"short canonical topic label","question":"one question","hook":"short opening sentence","script":"3 to 5 spoken sentences in B1/B2 English","meaning":"Indonesian translation"}.
+Choose a clearly different topic from every topic already listed and use its exact canonical label from the list.`,
       },
       {
         role: 'user',
@@ -225,15 +247,28 @@ Generate interview question ${number} of ${QUESTION_LIMIT}.`,
     ];
 
     try {
-      let output = '';
-      for await (const chunk of streamChatCompletion(apiConfig, messages, { signal: controller.signal })) {
-        output += chunk;
+      for (let attempt = 0; attempt < 3; attempt += 1) {
+        let output = '';
+        for await (const chunk of streamChatCompletion(apiConfig, makeMessages(), { signal: controller.signal })) {
+          output += chunk;
+        }
+        const next = validateQuestionResponse(parseStructuredResponse(output, 'Interviewer'));
+        const normalizedTopic = next.topic.toLocaleLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+        const duplicate = blockedTopics.some((previous) => (
+          previous.topic.toLocaleLowerCase().replace(/[^a-z0-9]+/g, ' ').trim() === normalizedTopic
+        ));
+        if (duplicate) {
+          blockedTopics.push({ topic: next.topic, question: next.question });
+          continue;
+        }
+        if (controllerRef.current !== controller) return;
+        setQuestion(next.question);
+        setQuestionTopic(next.topic);
+        setAnswerScript({ hook: next.hook, script: next.script, meaning: next.meaning });
+        setAskedQuestions((current) => [...current, { topic: next.topic, question: next.question }]);
+        return;
       }
-      const next = validateQuestionResponse(parseStructuredResponse(output, 'Interviewer'));
-      if (controllerRef.current !== controller) return;
-      questionHistoryRef.current = [...previousQuestions, next.question];
-      setQuestion(next.question);
-      setHints(next.hints);
+      throw new Error('The interviewer repeated a topic. Retry to generate a different question.');
     } catch (requestError) {
       if (requestError.name !== 'AbortError') setError(requestError.message);
     } finally {
@@ -242,7 +277,7 @@ Generate interview question ${number} of ${QUESTION_LIMIT}.`,
         setIsLoadingQuestion(false);
       }
     }
-  }, [apiConfig]);
+  }, [apiConfig, trainingMode]);
 
   useEffect(() => { speakQuestionRef.current = speakQuestion; }, [speakQuestion]);
 
@@ -253,9 +288,10 @@ Generate interview question ${number} of ${QUESTION_LIMIT}.`,
   const launchSimulation = useCallback(() => {
     stopMic();
     window.speechSynthesis?.cancel();
-    questionHistoryRef.current = [];
+    setAskedQuestions([]);
     setSessionActive(true);
     setSessionComplete(false);
+    setArenaStep('interview');
     setQuestionNumber(1);
     setScores([]);
     setAnswer('');
@@ -263,6 +299,23 @@ Generate interview question ${number} of ${QUESTION_LIMIT}.`,
     setError('');
     generateQuestion(1, persona, trainingLanguage, []);
   }, [generateQuestion, persona, stopMic, trainingLanguage]);
+
+  const endSession = useCallback(() => {
+    stopMic();
+    controllerRef.current?.abort();
+    controllerRef.current = null;
+    window.speechSynthesis?.cancel();
+    setIsLoadingQuestion(false);
+    setIsEvaluating(false);
+    setSessionActive(false);
+    setArenaStep('setup');
+    setQuestion('');
+    setQuestionTopic('');
+    setAnswer('');
+    setAnswerScript(null);
+    setReport(null);
+    setError('');
+  }, [stopMic]);
 
   const toggleMic = useCallback(() => {
     if (micActiveRef.current) {
@@ -374,6 +427,7 @@ ${answer.trim()}`,
       if (controllerRef.current !== controller) return;
       setReport(result);
       setScores((current) => [...current, { relevance: result.relevance, clarity: result.clarity }]);
+      setArenaStep('evaluation');
     } catch (requestError) {
       if (requestError.name !== 'AbortError') setError(requestError.message);
     } finally {
@@ -389,12 +443,14 @@ ${answer.trim()}`,
       setSessionComplete(true);
       setSessionActive(false);
       window.speechSynthesis?.cancel();
+      setArenaStep('setup');
       return;
     }
     const nextNumber = questionNumber + 1;
     setQuestionNumber(nextNumber);
-    generateQuestion(nextNumber, persona, trainingLanguage, questionHistoryRef.current);
-  }, [generateQuestion, persona, questionNumber, trainingLanguage]);
+    setArenaStep('interview');
+    generateQuestion(nextNumber, persona, trainingLanguage, askedQuestions);
+  }, [askedQuestions, generateQuestion, persona, questionNumber, trainingLanguage]);
 
   useEffect(() => () => {
     controllerRef.current?.abort();
@@ -408,174 +464,257 @@ ${answer.trim()}`,
     window.speechSynthesis?.cancel();
   }, []);
 
+  const progressPips = Array.from({ length: QUESTION_LIMIT }, (_, index) => (
+    <i key={index} className={index < scores.length ? 'complete' : index + 1 === questionNumber ? 'current' : ''} />
+  ));
+  const questionRateControl = (
+    <div className="tts-rate-control" role="group" aria-label="Speech playback speed">
+      <span>RATE</span>
+      {[0.85, 1].map((rate) => (
+        <button key={rate} className={speechRate === rate ? 'selected' : ''} onClick={() => setSpeechRate(rate)} aria-pressed={speechRate === rate}>
+          {rate === 1 ? '1.0x' : '0.85x'}
+        </button>
+      ))}
+    </div>
+  );
+
   return (
-    <section className={`arena-workspace ${compact ? 'arena-compact' : ''}`} aria-label="Arena mock interview trainer">
-      <section className="arena-preflight panel">
-        <ArenaCorners />
-        <div className="arena-preflight-header">
-          <div className="arena-section-mark amber-mark"><ShieldCheck size={16} /></div>
-          <div><span className="arena-kicker">03.A / PRE-FLIGHT SETUP</span><h2>CONFIGURE YOUR SESSION</h2></div>
-          <div className="arena-progress">
-            <span>{sessionComplete ? 'SESSION COMPLETE' : `QUESTION ${String(questionNumber || 0).padStart(2, '0')} / ${String(QUESTION_LIMIT).padStart(2, '0')}`}</span>
-            <div className="progress-pips">{Array.from({ length: QUESTION_LIMIT }, (_, index) => <i key={index} className={index < scores.length ? 'complete' : index + 1 === questionNumber && scores.length < questionNumber ? 'current' : ''} />)}</div>
-          </div>
-        </div>
-
-        <div className="arena-setup-body">
-          <div className="arena-setup-group persona-group">
-            <span className="arena-field-label">INTERVIEWER PERSONA <small>SELECT YOUR OPPONENT</small></span>
-            <div className="persona-options">
-              {PERSONAS.map(({ id, label, icon: Icon, detail }) => (
-                <button key={id} className={`persona-option ${persona === id ? 'selected' : ''}`} onClick={() => setPersona(id)} disabled={sessionActive && !sessionComplete} aria-pressed={persona === id}>
-                  <Icon size={15} /><span><b>{label}</b><small>{detail}</small></span><i />
-                </button>
-              ))}
+    <section className={`arena-workspace arena-stage-${arenaStep} ${compact ? 'arena-compact' : ''}`} aria-label="Arena mock interview trainer">
+      {arenaStep === 'setup' && (
+        <div className="arena-stage arena-stage-setup" key="setup">
+          {sessionComplete && (
+            <div className="arena-complete panel" role="status">
+              <div className="complete-icon"><Award size={20} /></div>
+              <div><span className="arena-kicker">SIMULATION COMPLETE / 05 QUESTIONS</span><h2>TRAINING RUN LOGGED</h2><p>Average score across completed evaluations</p></div>
+              <div className="complete-score">{averageScore}<small>/100</small></div>
             </div>
-          </div>
-          <div className="arena-setup-bottom">
-            <div className="arena-setup-group language-group">
-              <span className="arena-field-label">TRAINING LANGUAGE <small>COACH OUTPUT</small></span>
-              <div className="language-options">
-                {LANGUAGES.map(({ id, label, note }) => (
-                  <button key={id} className={`training-language ${trainingLanguage === id ? 'selected' : ''}`} onClick={() => setTrainingLanguage(id)} disabled={sessionActive && !sessionComplete} aria-pressed={trainingLanguage === id}>
-                    <span>{label}</span><small>{note}</small>
-                  </button>
-                ))}
-              </div>
+          )}
+          <section className="arena-setup-card panel">
+            <ArenaCorners />
+            <div className="arena-stage-heading">
+              <div className="arena-section-mark amber-mark"><ShieldCheck size={16} /></div>
+              <div><span className="arena-kicker">03.A / PRE-FLIGHT SETUP</span><h2>CONFIGURE YOUR SESSION</h2></div>
+              <span className="setup-question-count">{QUESTION_LIMIT} QUESTIONS</span>
             </div>
-            <button className="launch-simulation" onClick={launchSimulation} disabled={isLoadingQuestion || isEvaluating}>
-              {isLoadingQuestion ? <LoaderCircle size={16} className="spin" /> : sessionActive ? <RotateCcw size={15} /> : <Play size={15} />}
-              {sessionActive ? 'RESTART SIMULATION' : 'LAUNCH SIMULATION'}
-            </button>
-          </div>
-        </div>
-      </section>
 
-      {sessionComplete && (
-        <div className="arena-complete panel" role="status">
-          <div className="complete-icon"><Award size={21} /></div>
-          <div><span className="arena-kicker">SIMULATION COMPLETE / 05 QUESTIONS</span><h2>TRAINING RUN LOGGED</h2><p>Average score across completed evaluations</p></div>
-          <div className="complete-score">{averageScore}<small>/100</small></div>
-          <button onClick={launchSimulation}><RotateCcw size={14} /> RUN AGAIN</button>
-        </div>
-      )}
+            <div className="arena-setup-content">
+              <fieldset className="arena-choice-group">
+                <legend className="arena-field-label">PILIH MODE LATIHAN <small>REVEAL OR BLIND</small></legend>
+                <div className="mode-options">
+                  {TRAINING_MODES.map(({ id, label, detail }) => {
+                    const Icon = id === 'guided' ? Eye : EyeOff;
+                    return (
+                      <button key={id} type="button" className={`mode-option ${trainingMode === id ? 'selected' : ''}`} onClick={() => setTrainingMode(id)} aria-pressed={trainingMode === id}>
+                        <Icon size={16} />
+                        <span><b>{label}</b><small>{detail}</small></span>
+                        <i />
+                      </button>
+                    );
+                  })}
+                </div>
+              </fieldset>
 
-      <div className="arena-console-stack">
-        <section className="arena-panel interviewer-console">
-          <ArenaCorners />
-          <div className="arena-panel-heading">
-            <div className="arena-section-mark amber-mark"><Headphones size={16} /></div>
-            <div><span className="arena-kicker">03.B / AI INTERVIEWER CONSOLE</span><h2>{sessionActive ? personaDetails.label : 'INTERVIEWER STANDBY'}</h2></div>
-            <span className={`arena-live-status ${isLoadingQuestion ? 'working' : question && sessionActive ? 'ready' : ''}`}><i />{isLoadingQuestion ? 'THINKING' : question && sessionActive ? 'ON THE RECORD' : 'IDLE'}</span>
-          </div>
-          <div className="interviewer-body">
-            <div className="interviewer-avatar"><span className="avatar-ring"><Headphones size={21} /></span><i /><i /><i /></div>
-            <div className="interviewer-copy">
-              <span className="arena-field-label">{sessionActive ? `QUESTION ${String(questionNumber).padStart(2, '0')} / ${QUESTION_LIMIT}` : 'SIMULATION NOT STARTED'}</span>
-              {isLoadingQuestion ? (
-                <div className="question-loading"><LoaderCircle size={16} className="spin" /> Building a question from your profile…</div>
-              ) : question ? (
-                <p className="interview-question">{question}</p>
-              ) : (
-                <p className="interviewer-idle-copy">Launch a simulation to meet your interviewer. Questions are generated from your CV and target role.</p>
-              )}
-              {error && sessionActive && !question && !isLoadingQuestion && (
-                <button className="retry-question" onClick={() => generateQuestion(questionNumber, persona, trainingLanguage, questionHistoryRef.current)}>
-                  <RotateCcw size={12} /> RETRY QUESTION
-                </button>
-              )}
-              {showHint && hints.length > 0 && (
-                <div className="hint-keywords"><span>HINT SIGNALS</span>{hints.map((hint) => <b key={hint}>{hint}</b>)}</div>
-              )}
-            </div>
-            <div className="interviewer-controls">
-              <div className="tts-rate-control" role="group" aria-label="Speech playback speed">
-                <span>RATE</span>
-                {[0.85, 1].map((rate) => <button key={rate} className={speechRate === rate ? 'selected' : ''} onClick={() => setSpeechRate(rate)}>{rate === 1 ? '1.0' : rate.toFixed(2)}×</button>)}
-              </div>
-              <button className="replay-voice" onClick={() => speakQuestion(question)} disabled={!question || !ttsSupported}><Volume2 size={14} /> REPLAY VOICE</button>
-              <button className="show-hint" onClick={() => setShowHint((visible) => !visible)} disabled={!hints.length}><Lightbulb size={14} /> {showHint ? 'HIDE HINT' : 'SHOW HINT'}</button>
-            </div>
-          </div>
-          <div className="speaker-status"><span className={speakerStatus.includes('PLAYING') ? 'feed-pulse' : 'feed-dot'} />{speakerStatus}{!ttsSupported && <span className="tts-fallback"> · TTS UNAVAILABLE — READ QUESTION ON SCREEN</span>}</div>
-        </section>
+              <fieldset className="arena-choice-group">
+                <legend className="arena-field-label">PILIH PERSONA PEWAWANCARA <small>INTERVIEW STYLE</small></legend>
+                <div className="persona-options">
+                  {PERSONAS.map(({ id, label, icon: Icon, detail }) => (
+                    <button key={id} type="button" className={`persona-option ${persona === id ? 'selected' : ''}`} onClick={() => setPersona(id)} aria-pressed={persona === id}>
+                      <Icon size={15} /><span><b>{id === 'hr' ? 'HR RECRUITER' : id === 'technical' ? 'TECHNICAL LEAD' : 'BEHAVIORAL STAR'}</b><small>{detail}</small></span><i />
+                    </button>
+                  ))}
+                </div>
+              </fieldset>
 
-        <section className="arena-panel candidate-console">
-          <ArenaCorners />
-          <div className="arena-panel-heading">
-            <div className="arena-section-mark emerald-mark"><Mic size={16} /></div>
-            <div><span className="arena-kicker">03.C / CANDIDATE RESPONSE</span><h2>VOICE-TO-TEXT ANSWER</h2></div>
-            <span className={`arena-live-status ${micActive ? 'ready' : ''}`}><i />{micActive ? 'RECORDING' : 'MIC STANDBY'}</span>
-          </div>
-          <div className="candidate-entry">
-            <div className="candidate-mic-zone">
-              <button className={`candidate-mic-button ${micActive ? 'recording' : ''}`} onClick={toggleMic} disabled={!micSupported || !sessionActive || !question || isEvaluating}>
-                {micActive ? <MicOff size={20} /> : <Mic size={20} />}
-                <span>{micActive ? 'STOP SPEAKING' : 'CLICK TO SPEAK'}</span>
-                <small>{micActive ? 'CAPTURING ANSWER / CLICK TO FINISH' : 'PRESS TO RECORD YOUR ANSWER'}</small>
+              <fieldset className="arena-choice-group">
+                <legend className="arena-field-label">PILIH BAHASA <small>INTERVIEW &amp; COACHING</small></legend>
+                <div className="language-options">
+                  {LANGUAGES.map(({ id, label, note }) => (
+                    <button key={id} type="button" className={`training-language ${trainingLanguage === id ? 'selected' : ''}`} onClick={() => setTrainingLanguage(id)} aria-pressed={trainingLanguage === id}>
+                      <span>{id === 'english' ? 'ENGLISH SPEAKING COACH' : 'INDONESIA PROFESSIONAL'}</span><small>{note}</small>
+                    </button>
+                  ))}
+                </div>
+              </fieldset>
+
+              <button className="launch-simulation" onClick={launchSimulation} disabled={isLoadingQuestion || isEvaluating}>
+                {isLoadingQuestion ? <LoaderCircle size={17} className="spin" /> : <Play size={16} />}
+                LAUNCH SIMULATION
+                <ArrowRight size={15} />
               </button>
-              <label className="mic-language-select"><span>VOICE INPUT</span>
-                <select value={micLanguage} onChange={(event) => setMicLanguage(event.target.value)} disabled={micActive}>
-                  <option value="en-US">ENGLISH / EN-US</option>
-                  <option value="id-ID">INDONESIAN / ID-ID</option>
-                </select>
-              </label>
+              <p className="setup-footnote"><ShieldCheck size={12} /> Questions and coaching are tailored to your locally saved candidate profile.</p>
             </div>
-            <div className="candidate-transcript-zone">
-              <label htmlFor="candidate-answer" className="arena-field-label">ANSWER TRANSCRIPT <small>EDIT BEFORE SUBMIT</small></label>
-              <textarea id="candidate-answer" value={answer} onChange={(event) => setAnswer(event.target.value)} placeholder={sessionActive ? 'Your spoken answer appears here. You can edit or type your response…' : 'Launch a simulation first to start answering.'} disabled={!sessionActive || isEvaluating} />
-              <div className="transcript-meta"><span><span className={micActive ? 'feed-pulse' : 'feed-dot'} />{micActive ? 'TRANSCRIBING IN REAL TIME' : 'TRANSCRIPT READY'}</span><span>{answer.trim().split(/\s+/).filter(Boolean).length} WORDS</span></div>
-            </div>
-          </div>
-          {!micSupported && <p className="arena-support-note"><Lightbulb size={13} /> Speech recognition is not supported here. Type or paste your answer in the transcript box.</p>}
-          {micError && <p className="arena-inline-error"><AlertTriangle size={13} />{micError}</p>}
-          <div className="candidate-submit-row">
-            <span>Mixed English / Indonesian speech can be corrected in the transcript before sending.</span>
-            <button className="submit-answer" onClick={submitAnswer} disabled={!sessionActive || !question || !answer.trim() || isEvaluating}>
-              {isEvaluating ? <LoaderCircle size={15} className="spin" /> : <ArrowRight size={15} />}
-              {isEvaluating ? 'COACHING YOUR ANSWER' : 'SUBMIT ANSWER'}
-            </button>
-          </div>
-        </section>
-      </div>
-
-      {error && <div className="arena-error" role="alert"><AlertTriangle size={15} /><span>{error}</span><button onClick={() => setError('')} aria-label="Dismiss error"><X size={14} /></button></div>}
-
-      {report && (
-        <section className="arena-report panel">
-          <ArenaCorners />
-          <div className="report-heading">
-            <div className="arena-section-mark emerald-mark"><Target size={16} /></div>
-            <div><span className="arena-kicker">03.D / INSTANT COACHING REPORT</span><h2>YOUR SPEAKING UPGRADE</h2></div>
-            <span className="report-score-label"><Award size={14} /> RESPONSE ANALYZED</span>
-          </div>
-          <div className="report-grid">
-            <div className="scores-column">
-              <ScoreMeter label="RELEVANCE / CV ALIGNMENT" score={report.relevance} tone="amber-score" />
-              <ScoreMeter label="CLARITY / DELIVERY" score={report.clarity} tone="emerald-score" />
-              <div className="quick-feedback">
-                <span className="arena-field-label">QUICK FEEDBACK <small>ONE WIN / ONE NEXT STEP</small></span>
-                <div className="feedback-point good-point"><Check size={13} /><p>{report.quickFeedback.good}</p></div>
-                <div className="feedback-point improve-point"><Target size={13} /><p>{report.quickFeedback.improve}</p></div>
-              </div>
-            </div>
-            <div className="native-upgrade">
-              <div className="upgrade-heading"><div><span className="arena-kicker">SIMPLE B1 / B2 ENGLISH</span><h3>NATIVE UPGRADE</h3></div><span className="upgrade-badge"><Sparkles size={12} /> SPEAKABLE</span></div>
-              <p>{report.nativeUpgrade}</p>
-              <button className="shadow-button" onClick={speakUpgrade} disabled={!ttsSupported}><Play size={14} fill="currentColor" /> LISTEN &amp; SHADOW</button>
-            </div>
-          </div>
-          <div className="report-footer">
-            <span><span className="feed-dot" /> SESSION SCORE / {averageScore} AVG</span>
-            <button className="next-question" onClick={nextQuestion}>
-              {questionNumber >= QUESTION_LIMIT ? 'FINISH SESSION' : 'NEXT QUESTION'}
-              {questionNumber >= QUESTION_LIMIT ? <Check size={14} /> : <ArrowRight size={15} />}
-            </button>
-          </div>
-        </section>
+          </section>
+        </div>
       )}
 
-      {sessionComplete && <p className="arena-bottom-note"><ShieldCheck size={13} /> Session summary recorded for this run. Launch a new simulation to reset the score.</p>}
+      {arenaStep === 'interview' && (
+        <div className="arena-stage arena-stage-interview" key="interview">
+          <header className="arena-session-header">
+            <div className="session-badges">
+              <span className={`session-mode-badge ${trainingMode}`}><span />{trainingMode === 'guided' ? 'GUIDED / REVEAL' : 'MANUAL / BLIND'}</span>
+              <span className="session-persona-badge">{personaDetails.label}</span>
+            </div>
+            <div className="arena-session-progress" aria-label={`Question ${questionNumber} of ${QUESTION_LIMIT}`}>
+              <b>Q-{String(questionNumber).padStart(2, '0')}</b>
+              <div className="progress-pips">{progressPips}</div>
+              <small>{scores.length}/{QUESTION_LIMIT} DONE</small>
+            </div>
+            <button className="end-session" onClick={endSession}><X size={13} /> END SESSION</button>
+          </header>
+
+          <div className="arena-interview-grid">
+            <section className="arena-panel interviewer-console">
+              <ArenaCorners />
+              <div className="arena-panel-heading">
+                <div className="arena-section-mark amber-mark"><Headphones size={16} /></div>
+                <div><span className="arena-kicker">03.B / AI INTERVIEWER</span><h2>{personaDetails.label}</h2></div>
+                <span className={`arena-live-status ${isLoadingQuestion ? 'working' : question ? 'ready' : ''}`}><i />{isLoadingQuestion ? 'THINKING' : question ? 'ON THE RECORD' : 'STANDBY'}</span>
+              </div>
+              <div className="interviewer-body">
+                <div className="interviewer-avatar"><span className="avatar-ring"><Headphones size={21} /></span><i /><i /><i /></div>
+                <div className="interviewer-copy">
+                  <span className="arena-field-label">QUESTION {String(questionNumber).padStart(2, '0')} / {QUESTION_LIMIT}{questionTopic && <small className="question-topic">{questionTopic}</small>}</span>
+                  {isLoadingQuestion ? (
+                    <div className="question-loading"><LoaderCircle size={16} className="spin" /> Building a fresh question from your profile…</div>
+                  ) : question ? (
+                    <p className="interview-question">{question}</p>
+                  ) : (
+                    <p className="interviewer-idle-copy">Your question will appear here.</p>
+                  )}
+                  {error && !question && !isLoadingQuestion && (
+                    <button className="retry-question" onClick={() => generateQuestion(questionNumber, persona, trainingLanguage, askedQuestions)}>
+                      <RotateCcw size={12} /> RETRY QUESTION
+                    </button>
+                  )}
+                </div>
+              </div>
+              <div className="interviewer-action-row">
+                {questionRateControl}
+                <button className="replay-voice" onClick={() => speakQuestion(question)} disabled={!question || !ttsSupported}><Volume2 size={14} /> REPLAY VOICE</button>
+                {trainingMode === 'manual' && (
+                  <button className={`sos-reveal ${showScript ? 'revealed' : ''}`} onClick={() => setShowScript((visible) => !visible)} disabled={!answerScript}>
+                    <Lightbulb size={13} /> {showScript ? 'HIDE SCRIPT' : 'SOS REVEAL'}
+                  </button>
+                )}
+              </div>
+              <div className="speaker-status"><span className={speakerStatus.includes('PLAYING') ? 'feed-pulse' : 'feed-dot'} />{speakerStatus}{!ttsSupported && <span className="tts-fallback"> · TTS UNAVAILABLE</span>}</div>
+            </section>
+
+            {(trainingMode === 'guided' || showScript) && (
+              <section className="arena-script-card" aria-label="Guided answer script">
+                <div className="script-card-heading">
+                  <div className="arena-section-mark emerald-mark"><BookOpen size={15} /></div>
+                  <div><span className="arena-kicker">{trainingMode === 'guided' ? 'GUIDED / SHADOWING' : 'SOS / REVEALED'}</span><h2>ANSWER FIELD NOTES</h2></div>
+                  <span className="script-level">B1 / B2</span>
+                </div>
+                {answerScript ? (
+                  <div className="script-sections">
+                    <div className="script-section hook-section"><span>[HOOK]</span><p>{answerScript.hook}</p></div>
+                    <div className="script-section"><span>[SCRIPT]</span><p>{answerScript.script}</p></div>
+                    <div className="script-section meaning-section"><span>[ARTI]</span><p>{answerScript.meaning}</p></div>
+                    <button className="listen-script" onClick={() => speak(answerScript.script, 'english', speechRate, setSpeakerStatus)} disabled={!ttsSupported}>
+                      <Volume2 size={14} /> LISTEN SCRIPT
+                    </button>
+                  </div>
+                ) : (
+                  <div className="script-loading"><LoaderCircle size={15} className="spin" /> Preparing a CV-based answer script…</div>
+                )}
+              </section>
+            )}
+          </div>
+
+          {error && <div className="arena-error" role="alert"><AlertTriangle size={14} /><span>{error}</span><button onClick={() => setError('')} aria-label="Dismiss error"><X size={14} /></button></div>}
+
+          <section className="arena-panel candidate-console">
+            <ArenaCorners />
+            <div className="arena-panel-heading">
+              <div className="arena-section-mark emerald-mark"><Mic size={16} /></div>
+              <div><span className="arena-kicker">03.C / CANDIDATE MIC CONSOLE</span><h2>YOUR ANSWER</h2></div>
+              <span className={`arena-live-status ${micActive ? 'ready' : ''}`}><i />{micActive ? 'RECORDING' : 'MIC STANDBY'}</span>
+            </div>
+            <div className="candidate-entry">
+              <div className="candidate-mic-zone">
+                <button className={`candidate-mic-button ${micActive ? 'recording' : ''}`} onClick={toggleMic} disabled={!micSupported || !question || isEvaluating}>
+                  {micActive ? <MicOff size={20} /> : <Mic size={20} />}
+                  <span>{micActive ? 'STOP' : 'CLICK TO SPEAK'}</span>
+                  <small>{micActive ? 'CLICK TO FINISH RECORDING' : 'SPEECH RECOGNITION'}</small>
+                </button>
+                <label className="mic-language-select"><span>VOICE INPUT</span>
+                  <select value={micLanguage} onChange={(event) => setMicLanguage(event.target.value)} disabled={micActive}>
+                    <option value="en-US">ENGLISH / EN-US</option>
+                    <option value="id-ID">INDONESIAN / ID-ID</option>
+                  </select>
+                </label>
+              </div>
+              <div className="candidate-transcript-zone">
+                <label htmlFor="candidate-answer" className="arena-field-label">ANSWER TRANSCRIPT <small>EDIT BEFORE SUBMIT</small></label>
+                <textarea id="candidate-answer" value={answer} onChange={(event) => setAnswer(event.target.value)} placeholder="Speak, then edit or type your answer here…" disabled={isEvaluating || !question} />
+                <div className="transcript-meta"><span><span className={micActive ? 'feed-pulse' : 'feed-dot'} />{micActive ? 'TRANSCRIBING IN REAL TIME' : 'TRANSCRIPT READY'}</span><span>{answer.trim().split(/\s+/).filter(Boolean).length} WORDS</span></div>
+              </div>
+            </div>
+            {!micSupported && <p className="arena-support-note"><Lightbulb size={13} /> Speech recognition is unavailable. Type or paste your answer above.</p>}
+            {micError && <p className="arena-inline-error"><AlertTriangle size={13} />{micError}</p>}
+            <div className="candidate-submit-row">
+              <span>English and Indonesian answers are both welcome.</span>
+              <button className="submit-answer" onClick={submitAnswer} disabled={!question || !answer.trim() || isEvaluating}>
+                {isEvaluating ? <LoaderCircle size={15} className="spin" /> : <ArrowRight size={15} />}
+                {isEvaluating ? 'ANALYZING ANSWER' : 'SUBMIT ANSWER'}
+              </button>
+            </div>
+          </section>
+        </div>
+      )}
+
+      {arenaStep === 'evaluation' && report && (
+        <div className="arena-stage arena-stage-evaluation" key="evaluation">
+          <header className="arena-session-header evaluation-session-header">
+            <div className="session-badges">
+              <span className="session-mode-badge evaluation"><Check size={12} /> COACHING REPORT</span>
+              <span className="session-persona-badge">Q-{String(questionNumber).padStart(2, '0')} / {personaDetails.label}</span>
+            </div>
+            <div className="arena-session-progress">
+              <b>{scores.length}/{QUESTION_LIMIT}</b><div className="progress-pips">{progressPips}</div><small>ANSWERS SCORED</small>
+            </div>
+            <button className="end-session" onClick={endSession}><X size={13} /> END SESSION</button>
+          </header>
+
+          <section className="arena-report panel">
+            <ArenaCorners />
+            <div className="report-heading">
+              <div className="arena-section-mark emerald-mark"><Target size={16} /></div>
+              <div><span className="arena-kicker">03.D / INSTANT COACHING REPORT</span><h2>YOUR SPEAKING UPGRADE</h2></div>
+              <span className="report-score-label"><Award size={14} /> RESPONSE ANALYZED</span>
+            </div>
+            <div className="evaluation-score-badges">
+              <ScoreMeter label="RELEVANCE" score={report.relevance} tone="amber-score" />
+              <ScoreMeter label="CLARITY" score={report.clarity} tone="emerald-score" />
+            </div>
+            <div className="answer-comparison">
+              <article className="candidate-answer-card">
+                <span className="arena-kicker">YOUR ANSWER / AS SPOKEN</span>
+                <p>{answer}</p>
+              </article>
+              <article className="native-upgrade">
+                <div className="upgrade-heading"><div><span className="arena-kicker">SIMPLE B1 / B2 ENGLISH</span><h3>NATIVE UPGRADE</h3></div><span className="upgrade-badge"><Sparkles size={12} /> SPEAKABLE</span></div>
+                <p>{report.nativeUpgrade}</p>
+                <button className="shadow-button" onClick={speakUpgrade} disabled={!ttsSupported}><Play size={14} fill="currentColor" /> LISTEN &amp; SHADOW</button>
+              </article>
+            </div>
+            <div className="evaluation-feedback">
+              <span className="arena-field-label">COACHING NOTES <small>TWO QUICK TAKEAWAYS</small></span>
+              <div className="feedback-point good-point"><Check size={14} /><p>{report.quickFeedback.good}</p></div>
+              <div className="feedback-point improve-point"><Target size={14} /><p>{report.quickFeedback.improve}</p></div>
+            </div>
+            <div className="report-footer">
+              <span><span className="feed-dot" /> SESSION SCORE / {averageScore} AVG</span>
+              <button className="next-question" onClick={nextQuestion}>
+                {questionNumber >= QUESTION_LIMIT ? 'FINISH SESSION' : 'NEXT QUESTION'}
+                {questionNumber >= QUESTION_LIMIT ? <Check size={14} /> : <ArrowRight size={15} />}
+              </button>
+            </div>
+          </section>
+        </div>
+      )}
     </section>
   );
 }
