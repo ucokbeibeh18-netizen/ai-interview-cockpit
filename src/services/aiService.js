@@ -1,9 +1,9 @@
 const API_CONFIG_KEY = 'apiConfig';
 
 export const DEFAULT_API_CONFIG = {
-  baseUrl: 'https://agentrouter.org/v1',
+  baseUrl: '',
   apiKey: '',
-  model: 'deepseek-v4.1-flash',
+  model: '',
   corsProxy: '',
 };
 
